@@ -372,6 +372,46 @@ def create_app(
             return _error(str(error), 502)
         return JSONResponse({"liked": found, "reason": None if found else "not_found"})
 
+    def spotify_devices(request: Request):
+        if not spotify.status()["can_play"]:
+            return JSONResponse([])
+        try:
+            return JSONResponse(spotify.devices())
+        except SpotifyError as error:
+            return _error(str(error), 502)
+
+    async def spotify_play(request: Request):
+        """Lance des titres sur un de tes appareils Spotify (application ouverte sur ton PC, téléphone…)."""
+        if refused := _json_only(request):
+            return refused
+        try:
+            payload = await request.json()
+            tracks = [(str(t["artist"]), str(t["title"])) for t in payload["tracks"]]
+            device_id = payload.get("device_id") or None
+        except ValueError, TypeError, KeyError, AttributeError:
+            return _error("Requête invalide.")
+        if not tracks:
+            return _error("Aucun titre à écouter.")
+        try:
+            return JSONResponse(await run_in_threadpool(spotify.play, tracks, device_id))
+        except SpotifyError as error:
+            return _error(str(error), 502)
+
+    async def spotify_volume(request: Request):
+        if refused := _json_only(request):
+            return refused
+        try:
+            payload = await request.json()
+            percent = int(payload["percent"])
+            device_id = payload.get("device_id") or None
+        except ValueError, TypeError, KeyError, AttributeError:
+            return _error("Requête invalide.")
+        try:
+            await run_in_threadpool(spotify.set_volume, percent, device_id)
+        except SpotifyError as error:
+            return _error(str(error), 502)
+        return JSONResponse({"volume": max(0, min(100, percent))})
+
     def artist_info(request: Request):
         name = request.query_params.get("name", "").strip()
         source = request.query_params.get("source")
@@ -413,6 +453,9 @@ def create_app(
         Route("/api/spotify/login", spotify_login),
         Route("/api/spotify/playlist", spotify_playlist, methods=["POST"]),
         Route("/api/spotify/like", spotify_like, methods=["POST"]),
+        Route("/api/spotify/devices", spotify_devices),
+        Route("/api/spotify/play", spotify_play, methods=["POST"]),
+        Route("/api/spotify/volume", spotify_volume, methods=["POST"]),
         Route("/callback", spotify_callback),
     ]
     if dist and (dist / "index.html").exists():

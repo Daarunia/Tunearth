@@ -2,7 +2,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { trackInfo, type SpotifyLike, type TrackInfo, type TrackRecommendation } from '../api'
 
-const props = defineProps<{ rec: TrackRecommendation; rank: number; playing: boolean; spotifyLike?: SpotifyLike }>()
+const props = defineProps<{
+  rec: TrackRecommendation
+  rank: number
+  playing: boolean
+  spotifyLike?: SpotifyLike
+  /** Compte Spotify connecté avec la lecture : bouton pour jouer le morceau entier. */
+  canPlaySpotify?: boolean
+}>()
 
 /** Ce que le like est devenu sur Spotify ; rien si le compte n'est pas connecté avec cette permission. */
 const SPOTIFY_LIKE_TEXT: Partial<Record<SpotifyLike, string>> = {
@@ -11,7 +18,13 @@ const SPOTIFY_LIKE_TEXT: Partial<Record<SpotifyLike, string>> = {
   not_found: 'Introuvable sur Spotify : liké dans Tunearth seulement',
   error: 'Like Spotify impossible : réessaie plus tard',
 }
-const emit = defineEmits<{ like: []; dislikeTrack: []; dislikeArtist: []; play: [url: string | null] }>()
+const emit = defineEmits<{
+  like: []
+  dislikeTrack: []
+  dislikeArtist: []
+  play: [url: string | null]
+  playSpotify: []
+}>()
 
 const info = ref<TrackInfo | null>(null)
 /** Recherche Deezer terminée : sans pochette ni extrait, on n'affiche plus « recherche… ». */
@@ -69,7 +82,15 @@ const because = computed(() => props.rec.because.map((t) => `${t.title} (${t.art
       </p>
       <div class="links small">
         <a v-if="info?.deezer" :href="info.deezer" target="_blank" rel="noopener">Deezer</a>
-        <a :href="spotifySearch" target="_blank" rel="noopener">Spotify</a>
+        <button
+          v-if="canPlaySpotify"
+          class="ghost spotify-play"
+          title="Écouter le morceau entier sur ton appareil Spotify"
+          @click="emit('playSpotify')"
+        >
+          ▶ Spotify
+        </button>
+        <a v-else :href="spotifySearch" target="_blank" rel="noopener">Spotify</a>
       </div>
     </div>
 
@@ -192,6 +213,14 @@ h3 {
 
 .spotify-like.ok {
   color: #1db954;
+}
+
+.spotify-play {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1db954;
+  font-size: 12px;
 }
 
 .links {

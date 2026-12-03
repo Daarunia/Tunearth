@@ -4,6 +4,8 @@ import {
   getProfile,
   getStatus,
   likeOnSpotify,
+  playOnSpotify,
+  spotifyStatus,
   saveProfile,
   recommend,
   recommendTracks,
@@ -15,6 +17,7 @@ import {
   type Recommendation,
   type Settings,
   type SpotifyLike,
+  type SpotifyStatus,
   type Status,
   type Taste,
   type Track,
@@ -71,6 +74,7 @@ const settings = ref<Settings>({
   discovery: 0.3,
   n: 30,
   avoid: 0.5,
+  volume: 0.8,
   mode: 'artists',
   fresh: true,
   ...load('settings', {}),
@@ -251,6 +255,36 @@ const audio = new Audio()
 /** Artiste (ou titre, en mode Titres) dont l'extrait est en cours de lecture. */
 const playing = ref<string | null>(null)
 audio.addEventListener('ended', () => (playing.value = null))
+watch(
+  () => settings.value.volume,
+  (volume) => (audio.volume = Math.min(Math.max(volume, 0), 1)),
+  { immediate: true },
+)
+
+function stopPreview() {
+  audio.pause()
+  playing.value = null
+}
+
+// --- Lecture sur Spotify (application ouverte sur un de tes appareils) ---
+const spotify = ref<SpotifyStatus | null>(null)
+/** Appareil choisi ; vide = l'appareil actif. Propre à ce navigateur. */
+const spotifyDevice = ref<string>(load('spotifyDevice', ''))
+watch(spotifyDevice, (v) => save('spotifyDevice', v))
+const notice = ref('')
+
+async function playTrackOnSpotify(rec: TrackRecommendation) {
+  stopPreview()
+  notice.value = `Lancement de « ${rec.title} » sur Spotify…`
+  error.value = ''
+  try {
+    const { played } = await playOnSpotify([{ artist: rec.name, title: rec.title }], spotifyDevice.value)
+    notice.value = played ? `En lecture sur Spotify : « ${rec.title} » (${rec.name}).` : ''
+  } catch (e) {
+    notice.value = ''
+    error.value = (e as Error).message
+  }
+}
 
 function playFor(rec: { name: string }, url: string | null, id = rec.name) {
   audio.pause()
@@ -267,6 +301,9 @@ onMounted(async () => {
   } catch {
     status.value = { ready: false, message: 'Serveur injoignable : lance « tunearth serve ».' }
   }
+  spotifyStatus()
+    .then((s) => (spotify.value = s))
+    .catch(() => (spotify.value = null))
   await loadProfile()
   void refresh()
 })
@@ -283,12 +320,7 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
 <template>
   <header class="top">
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
-        <circle cx="16" cy="16" r="15" fill="#2a221c" />
-        <circle cx="16" cy="16" r="10.5" fill="none" stroke="#e8a33d" stroke-width="1.4" />
-        <circle cx="16" cy="16" r="6.5" fill="none" stroke="#5a4a3d" stroke-width="1" />
-        <circle cx="16" cy="16" r="2.6" fill="#e8a33d" />
-      </svg>
+      <img src="/logo.svg" width="30" height="30" alt="" />
       <h1>Tunearth</h1>
     </div>
     <p v-if="status?.ready" class="faint small">
@@ -384,6 +416,19 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
           <span class="muted">Artistes nouveaux seulement</span>
         </label>
 
+        <label class="count small" title="Volume des extraits de 30 s">
+          <span class="muted" aria-hidden="true">🔊</span>
+          <input
+            v-model.number="settings.volume"
+            class="preview-volume"
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            aria-label="Volume des extraits"
+          />
+        </label>
+
         <label class="count small">
           <span class="muted">Résultats</span>
           <select v-model.number="settings.n">
@@ -396,13 +441,20 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
       </div>
 
       <p v-if="error" class="error">{{ error }}</p>
+      <p v-else-if="notice" class="muted small">{{ notice }}</p>
       <p v-if="loading" class="muted small">
         Calcul…<template v-if="settings.method === 'als'">
           (le premier passage en mode Profond prend quelques secondes)</template
         >
       </p>
 
-      <PlaylistExport v-if="tracksMode && trackResults.length" :tracks="trackResults" />
+      <PlaylistExport
+        v-if="tracksMode && trackResults.length"
+        v-model:spotify="spotify"
+        v-model:device="spotifyDevice"
+        :tracks="trackResults"
+        @playing="stopPreview"
+      />
 
       <div v-if="tracksMode && !likedTracks.length" class="empty">
         <h2>Le mode Titres part de tes titres likés</h2>
@@ -420,7 +472,9 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
           :rank="index + 1"
           :playing="playing === trackId({ artist: rec.name, title: rec.title })"
           :spotify-like="spotifyLikes[trackId({ artist: rec.name, title: rec.title })]"
+          :can-play-spotify="!!spotify?.can_play"
           @like="likeTrack(rec)"
+          @play-spotify="playTrackOnSpotify(rec)"
           @dislike-track="dislikeRecommendedTrack(rec)"
           @dislike-artist="dismiss(rec)"
           @play="(url) => playFor(rec, url, trackId({ artist: rec.name, title: rec.title }))"
@@ -546,6 +600,10 @@ h1 {
 
 .count select {
   width: auto;
+}
+
+.preview-volume {
+  width: 100px;
 }
 
 .count input[type='checkbox'] {

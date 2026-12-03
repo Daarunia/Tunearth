@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-label="Tunearth — unearth the music the algorithms bury">
+  <title>Tunearth — unearth the music the algorithms bury</title>
+  <defs>
+    <radialGradient id="glow" cx="0.3" cy="0.5" r="0.7">
+      <stop offset="0" stop-color="#2a1f17" />
+      <stop offset="1" stop-color="#14110f" />
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#glow)" />
+  <!-- Couches de terre en bas de l'image, comme sous le disque du logo -->
+  <path d="M0 560 C 160 540 300 575 470 556 S 820 532 1000 552 S 1200 566 1280 548 V640 H0 Z" fill="#3b2718" opacity="0.7" />
+  <path d="M0 600 C 200 588 380 612 620 598 S 1000 586 1280 604 V640 H0 Z" fill="#2c1d12" />
+  <!-- Logo (copie de web/public/logo.svg : une image ne peut pas en charger une autre sur GitHub) -->
+  <svg x="120" y="150" width="340" height="340" viewBox="0 0 256 256">
+  <defs>
+    <clipPath id="disc">
+      <circle cx="128" cy="128" r="120" />
+    </clipPath>
+    <radialGradient id="vinyl" cx="0.38" cy="0.32" r="0.8">
+      <stop offset="0" stop-color="#3a2f27" />
+      <stop offset="0.55" stop-color="#221b16" />
+      <stop offset="1" stop-color="#15110e" />
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#disc)">
+    <!-- Le disque -->
+    <rect width="256" height="256" fill="url(#vinyl)" />
+    <g fill="none" stroke="#4a3d33" stroke-width="1.6">
+      <circle cx="128" cy="128" r="108" />
+      <circle cx="128" cy="128" r="94" />
+      <circle cx="128" cy="128" r="80" />
+      <circle cx="128" cy="128" r="66" />
+    </g>
+    <circle cx="128" cy="128" r="101" fill="none" stroke="#e8a33d" stroke-width="6" />
+    <path d="M 52 92 A 84 84 0 0 1 112 46" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="6"
+      stroke-linecap="round" />
+    <circle cx="128" cy="128" r="36" fill="#e8a33d" />
+    <circle cx="128" cy="128" r="24" fill="none" stroke="#c4842a" stroke-width="2" />
+    <circle cx="128" cy="128" r="6" fill="#15110e" />
+
+    <!-- La terre dont il sort : trois couches et quelques cailloux -->
+    <path d="M0 176 C 34 166 62 186 98 178 S 166 162 200 174 S 240 182 256 172 V256 H0 Z" fill="#7a5233" />
+    <path d="M0 200 C 40 192 76 208 120 200 S 196 190 256 202 V256 H0 Z" fill="#5c3c25" />
+    <path d="M0 226 C 44 220 92 232 140 225 S 214 218 256 228 V256 H0 Z" fill="#432b1a" />
+    <g fill="#a37b55">
+      <ellipse cx="64" cy="190" rx="5" ry="3.2" />
+      <ellipse cx="178" cy="186" rx="4" ry="2.6" />
+      <ellipse cx="118" cy="214" rx="4.5" ry="2.8" />
+      <ellipse cx="206" cy="214" rx="3.5" ry="2.2" />
+    </g>
+  </g>
+  <!-- Bord du disque : le détache des fonds sombres -->
+  <circle cx="128" cy="128" r="118.5" fill="none" stroke="#6b5646" stroke-width="3" />
+  </svg>
+  <text x="530" y="318" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="118" font-weight="700"
+    fill="#f1e7da" letter-spacing="2">Tunearth</text>
+  <text x="536" y="392" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="38" fill="#e8a33d">unearth the music the algorithms bury</text>
+  <text x="536" y="446" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="26" fill="#9c8b7b">Local music recommendations from open ListenBrainz data</text>
+</svg>

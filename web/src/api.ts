@@ -50,6 +50,8 @@ export interface Settings {
   mode: Mode
   /** Mode Titres : seulement des artistes absents de tes goûts et de tes titres likés. */
   fresh: boolean
+  /** Volume des extraits Deezer, de 0 à 1. */
+  volume: number
 }
 
 export interface Recommendation {
@@ -159,7 +161,38 @@ export interface SpotifyStatus {
   connected: boolean
   /** Connexion avec la permission de liker (une connexion plus ancienne doit être refaite). */
   can_like: boolean
+  /** Connexion avec la permission de lancer la lecture sur tes appareils. */
+  can_play: boolean
 }
+
+/** Appareil Spotify ouvert (PC, téléphone, enceinte…). */
+export interface SpotifyDevice {
+  id: string
+  name: string
+  type: string
+  active: boolean
+  volume: number | null
+  supports_volume: boolean
+}
+
+export const spotifyDevices = () => request<SpotifyDevice[]>('/api/spotify/devices')
+
+export const playOnSpotify = (tracks: Track[], deviceId: string) =>
+  request<{ played: number; missing: Track[] }>('/api/spotify/play', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tracks: tracks.map(({ artist, title }) => ({ artist, title })),
+      device_id: deviceId || null,
+    }),
+  })
+
+export const setSpotifyVolume = (percent: number, deviceId: string) =>
+  request<{ volume: number }>('/api/spotify/volume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ percent, device_id: deviceId || null }),
+  })
 
 /** Résultat d'un like envoyé à Spotify. */
 export type SpotifyLike = 'pending' | 'liked' | 'not_found' | 'not_allowed' | 'error'

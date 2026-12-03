@@ -1,4 +1,4 @@
-"""Connexion à ton compte Spotify (OAuth avec PKCE) pour y créer des playlists.
+"""Connexion à ton compte Spotify (OAuth avec PKCE) : playlists, likes, et lecture sur tes appareils.
 
 Il faut une app développeur Spotify à toi (gratuite, compte Premium exigé par Spotify depuis 2026), avec
 l'adresse de retour http://127.0.0.1:8765/callback. Son Client ID et tes jetons sont gardés dans
@@ -18,15 +18,18 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from .normalize import artist_key, title_key
+from .info import JsonCache
+from .normalize import artist_key, title_key, track_key, track_label
 
 AUTHORIZE = "https://accounts.spotify.com/authorize"
 TOKEN = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
-# Créer une playlist privée, et liker un titre (l'ajouter à tes Titres likés) : rien d'autre, ni lecture de ta
-# bibliothèque ni de tes écoutes.
-SCOPES = "playlist-modify-private user-library-modify"
+# Créer une playlist privée, liker un titre (l'ajouter à tes Titres likés), lancer la lecture sur un de tes
+# appareils et voir lesquels sont ouverts : rien d'autre, ni lecture de ta bibliothèque ni de tes écoutes.
 LIKE_SCOPE = "user-library-modify"
+PLAY_SCOPES = ("user-modify-playback-state", "user-read-playback-state")
+SCOPES = " ".join(["playlist-modify-private", LIKE_SCOPE, *PLAY_SCOPES])
+MAX_PLAY = 100  # titres envoyés d'un coup à la lecture
 PENDING_TTL = 10 * 60  # durée de validité d'une connexion commencée
 SEARCH_PAUSE = 0.15  # secondes entre deux recherches : une playlist de 100 titres prend ~20 s
 MAX_RETRY_AFTER = 30
@@ -34,6 +37,9 @@ MAX_RETRY_AFTER = 30
 
 class SpotifyError(RuntimeError):
     """Échec côté Spotify : message destiné à l'utilisateur."""
+
+
+NO_DEVICE = "Aucun appareil Spotify ouvert : lance Spotify sur ton PC ou ton téléphone, puis réessaie."
 
 
 def _http(method: str, url: str, data: bytes | None = None, headers: dict | None = None) -> dict:
@@ -61,6 +67,8 @@ class SpotifyAccount:
         self._sleep = sleep
         self._lock = threading.Lock()
         self._pending: dict[str, tuple[float, str]] = {}  # state → (début, code_verifier)
+        # URI Spotify déjà trouvées (clé du titre → URI) : relancer une liste ne refait pas les recherches.
+        self._uris = JsonCache(path.with_name("spotify_tracks.json"))
 
     # --- Configuration et jetons, dans data/spotify.json ---
     def _load(self) -> dict:
@@ -93,11 +101,13 @@ class SpotifyAccount:
     def status(self) -> dict:
         data = self._load()
         connected = bool(data.get("refresh_token"))
+        granted = set((data.get("scope") or "").split())
         return {
             "configured": bool(data.get("client_id")),
             "connected": connected,
-            # Une connexion d'avant le like n'a pas cette permission : il faut se reconnecter une fois.
-            "can_like": connected and LIKE_SCOPE in (data.get("scope") or "").split(),
+            # Une connexion plus ancienne n'a pas ces permissions : il faut se reconnecter une fois.
+            "can_like": connected and LIKE_SCOPE in granted,
+            "can_play": connected and granted.issuperset(PLAY_SCOPES),
         }
 
     def disconnect(self) -> None:
@@ -197,6 +207,8 @@ class SpotifyAccount:
                         stale.pop("access_token", None)
                         self._save(stale)
                     continue
+                if error.code == 404 and path.startswith("/me/player"):
+                    raise SpotifyError(NO_DEVICE) from error
                 if error.code == 403:
                     raise SpotifyError(
                         "Spotify refuse l'accès (403) : ton compte doit être Premium et ajouté aux utilisateurs "
@@ -209,6 +221,15 @@ class SpotifyAccount:
 
     def find_track(self, artist: str, title: str) -> str | None:
         """URI Spotify du titre : même artiste et même titre (éditions comprises), sinon None."""
+        key = track_key(track_label(artist, title))
+        if cached := self._uris.get(key):
+            return cached
+        uri = self._search_track(artist, title)
+        if uri:  # un titre introuvable aujourd'hui peut arriver sur Spotify plus tard : pas gardé
+            self._uris.set(key, uri)
+        return uri
+
+    def _search_track(self, artist: str, title: str) -> str | None:
         queries = [f'track:"{_field(title)}" artist:"{_field(artist)}"', f"{artist} {title}"]
         for query in queries:
             self._sleep(SEARCH_PAUSE)
@@ -230,6 +251,54 @@ class SpotifyAccount:
         # Remplace PUT /me/tracks depuis 2026 : les URI passent dans l'adresse.
         self._api("PUT", f"/me/library?{urllib.parse.urlencode({'uris': uri})}")
         return True
+
+    def devices(self) -> list[dict]:
+        """Tes appareils Spotify ouverts (PC, téléphone, enceinte…), l'actif en premier."""
+        devices = self._api("GET", "/me/player/devices").get("devices") or []
+        usable = [d for d in devices if d.get("id") and not d.get("is_restricted")]
+        usable.sort(key=lambda d: not d.get("is_active"))
+        return [
+            {
+                "id": d["id"],
+                "name": d.get("name"),
+                "type": d.get("type"),
+                "active": bool(d.get("is_active")),
+                # Volume actuel, et s'il peut être changé à distance (pas sur tous les téléphones).
+                "volume": d.get("volume_percent"),
+                "supports_volume": d.get("supports_volume", True),
+            }
+            for d in usable
+        ]
+
+    def play(self, tracks: list[tuple[str, str]], device_id: str | None = None) -> dict:
+        """Lance ces titres à la suite sur un appareil (l'actif, sinon le premier ouvert)."""
+        if not self.status()["can_play"]:
+            raise SpotifyError("Reconnecte Spotify pour autoriser la lecture.")
+        if not device_id:
+            devices = self.devices()
+            if not devices:
+                raise SpotifyError(NO_DEVICE)
+            device_id = devices[0]["id"]
+        uris, missing = [], []
+        for artist, title in tracks[:MAX_PLAY]:
+            uri = self.find_track(artist, title)
+            if uri:
+                uris.append(uri)
+            else:
+                missing.append({"artist": artist, "title": title})
+        if not uris:
+            raise SpotifyError("Aucun de ces titres n'a été trouvé sur Spotify.")
+        self._api("PUT", f"/me/player/play?{urllib.parse.urlencode({'device_id': device_id})}", {"uris": uris})
+        return {"played": len(uris), "missing": missing}
+
+    def set_volume(self, percent: int, device_id: str | None = None) -> None:
+        """Volume de l'appareil (0 à 100) ; certains appareils (téléphones surtout) ne le permettent pas."""
+        if not self.status()["can_play"]:
+            raise SpotifyError("Reconnecte Spotify pour autoriser la lecture.")
+        params = {"volume_percent": max(0, min(100, int(percent)))}
+        if device_id:
+            params["device_id"] = device_id
+        self._api("PUT", f"/me/player/volume?{urllib.parse.urlencode(params)}")
 
     def create_playlist(self, name: str, tracks: list[tuple[str, str]], description: str = "") -> dict:
         """Playlist privée avec les titres trouvés sur Spotify ; renvoie son lien et les titres introuvables."""

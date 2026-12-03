@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="Tunearth — unearth the music the algorithms bury" width="760">
+</p>
+
 # Tunearth — unearth the music the algorithms bury
 
 > Find artists you will actually love, computed on your own machine from open listening data instead of a streaming service's playlist engine.
@@ -73,12 +77,12 @@ On spotify.com, go to **Account → Privacy settings → Download your data** an
 
 ### Creating Spotify playlists (optional)
 
-The *Songs* mode can turn its results into a private playlist on your Spotify account, and *Like* on a song also adds it to your Spotify Liked Songs. Spotify only allows this through an app of your own:
+The *Songs* mode can turn its results into a private playlist on your Spotify account, play them in full on one of your Spotify devices (computer, phone, speaker, with its volume), and *Like* on a song also adds it to your Spotify Liked Songs. Playback needs the Spotify app open on that device. Spotify only allows this through an app of your own:
 
 1. On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), create an app (Spotify requires its owner to have **Premium**). Tick *Web API* and add the redirect URI `http://127.0.0.1:8765/callback`.
 2. Paste its **Client ID** in Tunearth (Songs mode, above the results), then click *Connect Spotify*.
 
-Tunearth uses the PKCE flow, so there is no client secret to keep; it only asks for the `playlist-modify-private` and `user-library-modify` permissions (create private playlists, save songs), never to read your library or history. The Client ID and your tokens are stored in `data/spotify.json`. Without an app, *Copy the list* gives an "Artist - Title" list that converters such as TuneMyMusic or Soundiiz can turn into a playlist.
+Tunearth uses the PKCE flow, so there is no client secret to keep; it only asks for the `playlist-modify-private`, `user-library-modify`, `user-modify-playback-state` and `user-read-playback-state` permissions (create private playlists, save songs, start playback and list your devices), never to read your library or history. The Client ID and your tokens are stored in `data/spotify.json`. Without an app, *Copy the list* gives an "Artist - Title" list that converters such as TuneMyMusic or Soundiiz can turn into a playlist.
 
 ## Command line
 
