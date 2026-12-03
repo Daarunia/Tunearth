@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from tunearth.normalize import track_key, track_label
 from tunearth.recommend import library_from_counts
 
 # Deux « scènes » d'auditeurs : shoegaze (A, B, C, D) et rap (X, Y). D est confidentiel, C très écouté.
@@ -23,3 +24,20 @@ def _counts() -> sp.csr_matrix:
 def library():
     keys = [name.casefold() for name in ARTISTS]
     return library_from_counts(_counts(), keys, ARTISTS, min_listeners=1, min_user_artists=1)
+
+
+# Les mêmes auditeurs, vus titre par titre : un titre par colonne de la matrice des artistes.
+TRACKS = [
+    track_label("Slowdive", "Alison"),
+    track_label("Ride", "Vapour Trail"),
+    track_label("Cocteau Twins", "Heaven or Las Vegas"),
+    track_label("Chapterhouse", "Pearl"),
+    track_label("Rapper X", "Hit"),
+    track_label("Rapper Y", "Other Hit"),
+]
+
+
+@pytest.fixture
+def track_library():
+    keys = [track_key(label) for label in TRACKS]
+    return library_from_counts(_counts(), keys, TRACKS, min_listeners=1, min_user_artists=1, key=track_key)

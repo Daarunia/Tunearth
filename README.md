@@ -16,11 +16,13 @@ Streaming recommendations tend to loop back to the same few hundred popular arti
 ## Features
 
 - **Your real tastes**: drop your Spotify data export (liked songs, followed artists and listening history) or type a few artists. No Spotify developer app needed.
+- **Artists or songs**: the *Songs* mode starts from the songs you liked and finds the ones the same listeners play, by default from artists you don't know yet, two per artist at most. Copy the list or download it, then paste it into a converter such as TuneMyMusic or Soundiiz to get a Spotify playlist.
 - **Two engines**: *Neighbours* (artist-to-artist cosine similarity over shared listeners) and *Deep* (ALS matrix factorization, often sharper on niche genres).
 - **Discovery slider**: from *Familiar* to *Obscure*, popular artists are progressively penalized instead of cut off at a hard threshold.
 - **Explained results**: every recommendation tells you which of your artists lead to it.
 - **Listen before you dig**: artist photo and a 30-second preview from Deezer, genres from MusicBrainz.
-- **Feedback loop**: *Like* adds an artist to your tastes, *Not for me* hides it; results update instantly.
+- **Feedback loop**: *Like* adds an artist to your tastes, *Not for me* rejects it; results update instantly.
+- **Dislikes, by artist or by song**: a rejected artist is never suggested and its close neighbours move down; a single disliked song weighs a third of that and keeps the artist in play. The *Avoid* slider sets how hard. Songs you hid and artists you blocked in Spotify, and songs you keep skipping in the extended history, are imported as dislikes.
 - **Shareable selections**: `http://127.0.0.1:8765/?artists=Slowdive,Duster` opens the page with those artists.
 - **Command line** too, with CSV export.
 
@@ -34,9 +36,10 @@ Spotify export / your artists ──► weighted taste profile ┘              
 ```
 
 1. `download` fetches the daily incremental listen dumps published by the MetaBrainz Foundation (CC0, ~250 MB a day, verified with SHA-256).
-2. `build` streams each archive, counts listens per user and artist into a compact summary, then merges every day into a sparse matrix. Artist names are normalized (case, spacing, featured artists) so Spotify and ListenBrainz spellings match.
+2. `build` streams each archive, counts listens per user and artist, and per user and song, into compact summaries, then merges every day into two sparse matrices. Names are normalized (case, spacing, featured artists, and for songs the edition notes such as "2015 Remaster" or "Demo") so Spotify and ListenBrainz spellings match.
 3. Your profile weighs each artist by listening time, liked songs and follows, all on a log scale so one artist on repeat does not drown the others.
-4. Scores are divided by `listeners ^ discovery`, which is what the slider controls.
+4. Dislikes form a negative profile: each artist loses `avoid × similarity` to the closest thing you rejected, weighted by how strongly you rejected it (1 for an artist, ⅓ per song, a disliked song of an artist you like only lowers its weight).
+5. Scores are divided by `listeners ^ discovery`, which is what the slider controls.
 
 The more days of data, the better the results: one day is roughly 16,000 listeners and 10,000 artists.
 
@@ -62,7 +65,7 @@ tunearth build
 tunearth serve
 ```
 
-Run `download` and `build` again later to add the newest days: dumps already processed are skipped.
+Run `download` and `build` again later to add the newest days: dumps already processed are skipped. `build --no-tracks` skips the song matrix (faster, no *Songs* mode).
 
 ### Getting your Spotify export
 
@@ -74,6 +77,7 @@ On spotify.com, go to **Account → Privacy settings → Download your data** an
 tunearth recommend --spotify my_spotify_data.zip --discovery 0.5
 tunearth recommend --artists my_artists.txt --method als -n 50 --csv results.csv
 tunearth recommend --artist Slowdive --artist "Cocteau Twins" --max-listeners 150
+tunearth recommend --spotify my_spotify_data.zip --dislike Nickelback --avoid 1
 ```
 
 | Option | Effect |
@@ -81,6 +85,8 @@ tunearth recommend --artist Slowdive --artist "Cocteau Twins" --max-listeners 15
 | `--spotify` | Spotify export: the `.zip`, its folder or a `.json` file |
 | `--artists` | text file, one artist per line, optional weight: `Slowdive ; 3` |
 | `--artist` | one artist, repeatable |
+| `--dislike` | an artist to avoid, along with its neighbours, repeatable |
+| `--avoid 0.5` | strength of dislikes: 0 = only hide rejected artists, 1 = strong |
 | `--method cosine\|als` | recommendation engine (default `cosine`) |
 | `--discovery 0.5` | penalizes popularity: 0 = none, 1 = strong |
 | `--max-listeners 150` | hides artists with more listeners than that |
@@ -94,7 +100,7 @@ tunearth recommend --artist Slowdive --artist "Cocteau Twins" --max-listeners 15
 
 ## Privacy
 
-Recommendations are computed entirely on your machine, and the server only listens on `127.0.0.1`. To display the recommended artists, the interface sends **their names** (never your profile) to the public Deezer and MusicBrainz APIs; answers are cached in `data/cache/`. Your artists and settings stay in your browser's local storage.
+Recommendations are computed entirely on your machine, and the server only listens on `127.0.0.1`. To display the recommended artists, the interface sends **their names** (never your profile) to the public Deezer and MusicBrainz APIs; answers are cached in `data/cache/`. Searching for a song to dislike sends what you type to Deezer's search, and the *Songs* mode looks up each recommended song (artist and title) on Deezer for its cover and preview. Your artists, dislikes and settings stay in your browser's local storage.
 
 ## Development
 

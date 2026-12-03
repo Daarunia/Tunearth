@@ -6,6 +6,8 @@ export interface Status {
   users?: number
   artists?: number
   days?: number | null
+  /** Matrice des titres construite : le mode Titres est disponible. */
+  tracks?: boolean
 }
 
 export interface Taste {
@@ -15,12 +17,39 @@ export interface Taste {
   known?: boolean
 }
 
+export interface Track {
+  artist: string
+  title: string
+  /**
+   * false : absent de la matrice (recherche de refus : l'artiste ; titres aimés : le titre), donc sans effet.
+   * null : matrice des titres pas encore construite.
+   */
+  known?: boolean | null
+}
+
+/** Ce que tu n'aimes pas : des artistes entiers, ou seulement certains titres (un titre pèse un tiers d'artiste). */
+export interface Dislikes {
+  artists: string[]
+  tracks: Track[]
+}
+
+/** Titre aimé (mode Titres), avec son poids comme pour un artiste. */
+export interface LikedTrack extends Track {
+  weight: number
+}
+
 export type Method = 'cosine' | 'als'
+export type Mode = 'artists' | 'tracks'
 
 export interface Settings {
   method: Method
   discovery: number
   n: number
+  /** Force des refus : 0 = seuls les artistes rejetés disparaissent, 2 = leurs voisins aussi, nettement. */
+  avoid: number
+  mode: Mode
+  /** Mode Titres : seulement des artistes absents de tes goûts et de tes titres likés. */
+  fresh: boolean
 }
 
 export interface Recommendation {
@@ -34,6 +63,22 @@ export interface RecommendResponse {
   results: Recommendation[]
   profile: number
   missing: string[]
+}
+
+/** Titre recommandé : `name` est l'artiste, comme pour une recommandation d'artiste. */
+export interface TrackRecommendation {
+  name: string
+  title: string
+  score: number
+  listeners: number
+  because: Track[]
+}
+
+export interface TrackInfo {
+  cover: string | null
+  album: string | null
+  deezer: string | null
+  preview: string | null
 }
 
 export interface DeezerInfo {
@@ -63,15 +108,37 @@ export const getStatus = () => request<Status>('/api/status')
 export const searchArtists = (q: string) =>
   request<{ name: string; listeners: number }[]>(`/api/artists?q=${encodeURIComponent(q)}`)
 
-export const importSpotify = (file: File) =>
-  request<{ tastes: Taste[] }>('/api/import/spotify', { method: 'POST', body: file })
+/** Titres Deezer correspondant à une recherche libre (« artiste titre »). */
+export const searchTracks = (q: string) => request<Track[]>(`/api/tracks?q=${encodeURIComponent(q)}`)
 
-export const recommend = (tastes: Taste[], exclude: string[], settings: Settings) =>
+export const importSpotify = (file: File) =>
+  request<{ tastes: Taste[]; dislikes: Dislikes; tracks: LikedTrack[] }>('/api/import/spotify', {
+    method: 'POST',
+    body: file,
+  })
+
+export const recommend = (tastes: Taste[], dislikes: Dislikes, settings: Settings) =>
   request<RecommendResponse>('/api/recommend', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tastes, exclude, ...settings }),
+    body: JSON.stringify({ tastes, dislikes, ...settings }),
   })
+
+export const recommendTracks = (tracks: LikedTrack[], tastes: Taste[], dislikes: Dislikes, settings: Settings) =>
+  request<{ results: TrackRecommendation[]; profile: number; missing: string[] }>('/api/recommend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tracks, tastes, dislikes, ...settings }),
+  })
+
+export const trackInfo = (track: Track) =>
+  request<TrackInfo>(
+    `/api/track-info?artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}`,
+  )
+
+/** Même artiste, même titre, à la casse près. */
+export const sameTrack = (a: Track, b: Track) =>
+  a.artist.toLowerCase() === b.artist.toLowerCase() && a.title.toLowerCase() === b.title.toLowerCase()
 
 const info = <T>(name: string, source: string) =>
   request<T>(`/api/artist-info?source=${source}&name=${encodeURIComponent(name)}`)

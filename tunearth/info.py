@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from .download import USER_AGENT
-from .normalize import artist_key
+from .normalize import artist_key, title_key, track_key, track_label
 
 DEEZER = "https://api.deezer.com"
 MUSICBRAINZ = "https://musicbrainz.org/ws/2"
@@ -65,6 +65,8 @@ class ArtistInfo:
     def __init__(self, cache_dir: Path, fetch=_get_json):
         self._fetch = fetch
         self._deezer = JsonCache(cache_dir / "deezer.json")
+        self._deezer_tracks = JsonCache(cache_dir / "deezer_tracks.json")
+        self._track_previews: dict[int, tuple[float, str | None]] = {}
         self._musicbrainz = JsonCache(cache_dir / "musicbrainz.json")
         self._previews: dict[int, tuple[float, dict | None]] = {}
         self._mb_lock = threading.Lock()
@@ -109,6 +111,67 @@ class ArtistInfo:
                 break
         self._deezer.set(key, found)
         return found
+
+    def search_tracks(self, query: str) -> list[dict]:
+        """Titres correspondant à une recherche libre (« artiste titre »), pour la liste des refus."""
+        try:
+            data = self._fetch(f"{DEEZER}/search/track?" + urllib.parse.urlencode({"q": query, "limit": 15}))
+        except urllib.error.URLError, TimeoutError, json.JSONDecodeError:
+            return []
+        # Un même titre revient pour chaque édition (album, compilation) : on ne le garde qu'une fois.
+        found = {}
+        for track in data.get("data") or []:
+            artist, title = (track.get("artist") or {}).get("name"), track.get("title")
+            if artist and title:
+                found.setdefault((artist_key(artist), title.casefold()), {"artist": artist, "title": title})
+        return list(found.values())[:6]
+
+    def track_info(self, artist: str, title: str) -> dict:
+        """Pochette, lien et extrait d'un titre précis (mode titres). Champs à None si introuvable."""
+        track = self.deezer_track(artist, title)
+        return {
+            "cover": track and track["cover"],
+            "album": track and track["album"],
+            "deezer": track and track["link"],
+            "preview": self.track_preview(track["id"]) if track else None,
+        }
+
+    def deezer_track(self, artist: str, title: str) -> dict | None:
+        key = track_key(track_label(artist, title))
+        if key in self._deezer_tracks:
+            return self._deezer_tracks.get(key)
+        query = f"artist:{_lucene_phrase(artist)} track:{_lucene_phrase(title)}"
+        try:
+            data = self._fetch(f"{DEEZER}/search/track?" + urllib.parse.urlencode({"q": query, "limit": 5}))
+        except urllib.error.URLError, TimeoutError, json.JSONDecodeError:
+            return None
+        found = None
+        for track in data.get("data") or []:
+            same_artist = artist_key((track.get("artist") or {}).get("name", "")) == artist_key(artist)
+            if same_artist and title_key(track.get("title", "")) == title_key(title):
+                album = track.get("album") or {}
+                found = {
+                    "id": track["id"],
+                    "link": track.get("link"),
+                    "cover": album.get("cover_medium"),
+                    "album": album.get("title"),
+                }
+                break
+        self._deezer_tracks.set(key, found)
+        return found
+
+    def track_preview(self, track_id: int) -> str | None:
+        """Lien de l'extrait d'un titre : signé et périssable, redemandé après PREVIEW_TTL."""
+        cached = self._track_previews.get(track_id)
+        if cached and time.monotonic() - cached[0] < PREVIEW_TTL:
+            return cached[1]
+        try:
+            data = self._fetch(f"{DEEZER}/track/{track_id}")
+        except urllib.error.URLError, TimeoutError, json.JSONDecodeError:
+            return None
+        url = data.get("preview") or None
+        self._track_previews[track_id] = (time.monotonic(), url)
+        return url
 
     def preview(self, deezer_id: int) -> dict | None:
         """Extrait de 30 s du titre le plus écouté ; le lien expire, donc gardé en mémoire peu de temps."""

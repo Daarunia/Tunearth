@@ -17,45 +17,70 @@ def _cmd_download(args) -> None:
 
 
 def _cmd_build(args) -> None:
-    from .build import merge_parts, parse_dump
+    from .build import ARTISTS, TRACKS, merge_parts, parse_dump
 
     dumps = sorted((args.data / "dumps").glob("*.tar.zst"))
     if not dumps:
         raise SystemExit("Aucun dump : lance d'abord « tunearth download ».")
-    for dump in dumps:
-        parse_dump(dump, args.data / "parts")
-    merge_parts(args.data / "parts", args.data)
+    kinds = [ARTISTS] if args.no_tracks else [ARTISTS, TRACKS]
+    for kind in kinds:
+        parts = args.data / "parts" if kind == ARTISTS else args.data / "parts" / TRACKS
+        for dump in dumps:
+            parse_dump(dump, parts, kind)
+        merge_parts(parts, args.data, kind)
 
 
-def _load_tastes(args) -> Counter:
+def _load_tastes(args):
+    """Poids des artistes aimés et refus, d'après l'export Spotify et les options."""
+    from .profile import Dislikes
     from .spotify import SpotifyExportError, load_artist_list, load_spotify
 
     weights: Counter = Counter()
+    dislikes = Dislikes(set(args.dislike or []))
     if args.spotify:
         try:
-            weights.update(load_spotify(args.spotify))
+            export = load_spotify(args.spotify)
         except SpotifyExportError as error:
             raise SystemExit(str(error)) from error
+        weights.update(export.weights)
+        dislikes.update(export.dislikes)
     if args.artists:
         weights.update(load_artist_list(args.artists))
     for name in args.artist or []:
         weights[name] += 1.0
     if not weights:
         raise SystemExit("Indique tes goûts avec --spotify, --artists ou --artist.")
-    return weights
+    return weights, dislikes
 
 
 def _cmd_recommend(args) -> None:
-    from .recommend import LibraryError, build_profile, load_library, recommend_als, recommend_cosine
+    from .profile import combine
+    from .recommend import (
+        LibraryError,
+        build_negative,
+        build_profile,
+        known_cols,
+        load_library,
+        recommend_als,
+        recommend_cosine,
+    )
 
-    weights = _load_tastes(args)
+    weights, dislikes = _load_tastes(args)
+    positives, negatives = combine(weights, dislikes)
     try:
         library = load_library(args.data, args.min_listeners, args.min_user_artists)
         print(f"Matrice : {library.matrix.shape[0]:,} utilisateurs × {library.matrix.shape[1]:,} artistes")
-        cols, profile, missing = build_profile(library, weights, args.top)
+        cols, profile, missing = build_profile(library, positives, args.top)
     except LibraryError as error:
         raise SystemExit(str(error)) from error
-    print(f"Profil : {len(cols)} artistes reconnus sur {len(weights)}")
+    negative = build_negative(library, negatives)
+    print(f"Profil : {len(cols)} artistes reconnus sur {len(positives)}, {len(negative[0]) if negative else 0} refus")
+    options = {
+        "discovery": args.discovery,
+        "exclude": known_cols(library, positives),
+        "negative": negative,
+        "avoid": args.avoid,
+    }
     if missing and args.verbose:
         print("Introuvables :", ", ".join(missing[:50]))
 
@@ -70,12 +95,10 @@ def _cmd_recommend(args) -> None:
             args.factors,
             args.iterations,
             args.alpha,
-            discovery=args.discovery,
+            **options,
         )
     else:
-        results = recommend_cosine(
-            library, cols, profile, args.n, args.shrink, args.max_listeners, discovery=args.discovery
-        )
+        results = recommend_cosine(library, cols, profile, args.n, args.shrink, args.max_listeners, **options)
 
     print()
     width = max((len(r.name) for r in results), default=10)
@@ -114,13 +137,16 @@ def main() -> None:
     p.add_argument("--days", type=int, default=7, help="nombre de jours à récupérer (~250 Mo par jour)")
     p.set_defaults(func=_cmd_download)
 
-    p = sub.add_parser("build", help="construit la matrice utilisateurs × artistes")
+    p = sub.add_parser("build", help="construit les matrices utilisateurs × artistes et utilisateurs × titres")
+    p.add_argument("--no-tracks", action="store_true", help="artistes seulement (plus rapide, pas de mode titres)")
     p.set_defaults(func=_cmd_build)
 
     p = sub.add_parser("recommend", help="recommande des artistes à partir de tes goûts")
     p.add_argument("--spotify", type=Path, help="export Spotify : my_spotify_data.zip, son dossier ou un .json")
     p.add_argument("--artists", type=Path, help="fichier texte, un artiste par ligne (« Nom ; poids » possible)")
     p.add_argument("--artist", action="append", help="un artiste (option répétable)")
+    p.add_argument("--dislike", action="append", help="un artiste à éviter, et ses voisins (option répétable)")
+    p.add_argument("--avoid", type=float, default=0.5, help="force des refus : 0 = aucune, 1 = forte")
     p.add_argument("--method", choices=["cosine", "als"], default="cosine")
     p.add_argument("-n", type=int, default=30, help="nombre de recommandations")
     p.add_argument("--top", type=int, default=50, help="nombre de tes artistes pris en compte")

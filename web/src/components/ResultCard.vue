@@ -3,11 +3,19 @@ import { computed, onMounted, ref } from 'vue'
 import { deezerInfo, musicBrainzInfo, type DeezerInfo, type MusicBrainzInfo, type Recommendation } from '../api'
 
 const props = defineProps<{ rec: Recommendation; rank: number; playing: boolean }>()
-const emit = defineEmits<{ like: []; dismiss: []; play: [url: string | null] }>()
+const emit = defineEmits<{ like: []; dismiss: []; play: [url: string | null]; dislikeTrack: [title: string] }>()
 
 const deezer = ref<DeezerInfo | null>(null)
 const mb = ref<MusicBrainzInfo | null>(null)
 const genresLoading = ref(true)
+/** Titre de l'extrait déjà refusé depuis cette carte. */
+const trackDisliked = ref(false)
+
+function dislikeTrack(title: string) {
+  trackDisliked.value = true
+  if (props.playing) emit('play', null)
+  emit('dislikeTrack', title)
+}
 
 onMounted(async () => {
   deezerInfo(props.rec.name)
@@ -56,6 +64,19 @@ const fans = computed(() => {
       <p class="stats faint">
         {{ rec.listeners }} auditeurs ListenBrainz<template v-if="fans"> · {{ fans }}</template>
         <template v-if="mb?.country"> · {{ mb.country }}</template>
+      </p>
+      <p v-if="deezer?.preview" class="track small">
+        <span class="faint">Extrait :</span>
+        <span class="title" :title="deezer.preview.title">{{ deezer.preview.title }}</span>
+        <button
+          v-if="!trackDisliked"
+          class="ghost tiny"
+          title="Je n'aime pas ce titre : l'artiste reste proposé, mais ce qui lui ressemble recule un peu"
+          @click="dislikeTrack(deezer.preview.title)"
+        >
+          Pas ce titre
+        </button>
+        <span v-else class="faint">· noté</span>
       </p>
       <div class="genres">
         <span v-for="genre in mb?.genres" :key="genre" class="chip">{{ genre }}</span>
@@ -162,6 +183,29 @@ h3 {
 .stats {
   margin: 0;
   font-size: 12px;
+}
+
+.track {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.track .title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: italic;
+}
+
+.tiny {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 11px;
 }
 
 .genres {

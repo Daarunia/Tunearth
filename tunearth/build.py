@@ -1,7 +1,8 @@
-"""Construction de la matrice utilisateurs × artistes à partir des dumps ListenBrainz.
+"""Construction des matrices utilisateurs × artistes et utilisateurs × titres à partir des dumps ListenBrainz.
 
-Chaque dump est d'abord résumé dans un fichier « part » (nombre d'écoutes par couple utilisateur/artiste),
-ce qui évite de relire les gros fichiers quand on ajoute des jours. Les parts sont ensuite fusionnées.
+Chaque dump est d'abord résumé dans un fichier « part » (nombre d'écoutes par couple utilisateur/artiste,
+ou utilisateur/titre), ce qui évite de relire les gros fichiers quand on ajoute des jours. Les parts sont
+ensuite fusionnées.
 """
 
 import json
@@ -13,7 +14,21 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 
-from .normalize import artist_key
+from .normalize import artist_key, track_key, track_label
+
+ARTISTS, TRACKS = "artists", "tracks"
+# Un titre écouté par une seule personne dans la journée n'apporte presque rien et alourdirait la part :
+# il n'est pas gardé (un artiste, lui, l'est toujours).
+MIN_TRACK_LISTENERS_PER_DUMP = 2
+
+
+def _raw(meta: dict, kind: str) -> str | None:
+    """Nom brut de l'artiste, ou libellé brut du titre (« artiste␟titre »), d'une écoute."""
+    artist = meta.get("artist_name")
+    if kind == ARTISTS:
+        return artist
+    title = meta.get("track_name")
+    return track_label(artist.strip(), title.strip()) if artist and title else None
 
 
 def _part_paths(dump: Path, parts_dir: Path) -> tuple[Path, Path]:
@@ -21,8 +36,9 @@ def _part_paths(dump: Path, parts_dir: Path) -> tuple[Path, Path]:
     return parts_dir / f"{stem}.npz", parts_dir / f"{stem}.json"
 
 
-def parse_dump(dump: Path, parts_dir: Path) -> Path:
-    """Compte les écoutes par (utilisateur, artiste) d'un dump et les enregistre dans une part."""
+def parse_dump(dump: Path, parts_dir: Path, kind: str = ARTISTS) -> Path:
+    """Compte les écoutes par (utilisateur, artiste) ou (utilisateur, titre) d'un dump, enregistrées dans une part."""
+    key_of = artist_key if kind == ARTISTS else track_key
     npz_path, vocab_path = _part_paths(dump, parts_dir)
     if npz_path.exists() and vocab_path.exists():
         print(f"Déjà analysé : {dump.name}")
@@ -37,7 +53,7 @@ def parse_dump(dump: Path, parts_dir: Path) -> Path:
     lines = 0
     started = time.monotonic()
 
-    print(f"Analyse de {dump.name}")
+    print(f"Analyse de {dump.name} ({'artistes' if kind == ARTISTS else 'titres'})")
     with tarfile.open(dump, mode="r|zst") as tar:
         for member in tar:
             if not member.name.endswith(".listens"):
@@ -50,14 +66,14 @@ def parse_dump(dump: Path, parts_dir: Path) -> Path:
                 try:
                     listen = json.loads(line)
                     user_id = listen["user_id"]
-                    raw = listen["track_metadata"]["artist_name"]
-                except ValueError, KeyError, TypeError:
+                    raw = _raw(listen["track_metadata"], kind)
+                except ValueError, KeyError, TypeError, AttributeError:
                     continue
                 if not raw:
                     continue
                 artist_id = raw_to_id.get(raw)
                 if artist_id is None:
-                    key = artist_key(raw)
+                    key = key_of(raw)
                     if not key:
                         continue
                     artist_id = key_to_id.get(key)
@@ -79,17 +95,28 @@ def parse_dump(dump: Path, parts_dir: Path) -> Path:
 
     packed = np.fromiter(counts.keys(), dtype=np.int64, count=len(counts))
     values = np.fromiter(counts.values(), dtype=np.int32, count=len(counts))
+    ids = (packed & 0xFFFFFFFF).astype(np.int32)
+    if kind == TRACKS:
+        # Chaque couple est un auditeur distinct : on compte les auditeurs par titre et on écarte les isolés.
+        kept = np.bincount(ids, minlength=len(keys)) >= MIN_TRACK_LISTENERS_PER_DUMP
+        remap = np.cumsum(kept) - 1
+        rows = kept[ids]
+        packed, values, ids = packed[rows], values[rows], remap[ids[rows]].astype(np.int32)
+        keys = [k for k, keep in zip(keys, kept, strict=True) if keep]
+        names = [n for n, keep in zip(names, kept, strict=True) if keep]
+        name_counts = [c for c, keep in zip(name_counts, kept, strict=True) if keep]
     vocab = {"keys": keys, "names": names, "name_counts": name_counts}
     vocab_path.write_text(json.dumps(vocab, ensure_ascii=False), encoding="utf-8")
     tmp = npz_path.with_name(npz_path.stem + ".tmp.npz")
-    np.savez_compressed(tmp, users=packed >> 32, artists=(packed & 0xFFFFFFFF).astype(np.int32), counts=values)
+    np.savez_compressed(tmp, users=packed >> 32, artists=ids, counts=values)
     os.replace(tmp, npz_path)
-    print(f"  {lines:,} écoutes, {len(keys):,} artistes, {len(counts):,} couples ({time.monotonic() - started:.0f} s)")
+    label = "artistes" if kind == ARTISTS else "titres"
+    print(f"  {lines:,} écoutes, {len(keys):,} {label}, {len(values):,} couples ({time.monotonic() - started:.0f} s)")
     return npz_path
 
 
-def merge_parts(parts_dir: Path, data_dir: Path) -> None:
-    """Fusionne toutes les parts en une matrice creuse utilisateurs × artistes (matrix.npz + artists.json)."""
+def merge_parts(parts_dir: Path, data_dir: Path, kind: str = ARTISTS) -> None:
+    """Fusionne les parts en une matrice creuse (matrix.npz + artists.json, ou tracks/matrix.npz + tracks.json)."""
     parts = sorted(parts_dir.glob("*.npz"))
     if not parts:
         raise SystemExit("Aucune part à fusionner : lance d'abord « download » puis « build ».")
@@ -125,12 +152,12 @@ def merge_parts(parts_dir: Path, data_dir: Path) -> None:
     ).tocsr()  # additionne les couples présents dans plusieurs dumps
     matrix.sum_duplicates()
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    sp.save_npz(data_dir / "matrix.npz", matrix)
-    (data_dir / "artists.json").write_text(
-        json.dumps({"keys": keys, "names": names}, ensure_ascii=False), encoding="utf-8"
-    )
+    out = data_dir if kind == ARTISTS else data_dir / TRACKS
+    out.mkdir(parents=True, exist_ok=True)
+    sp.save_npz(out / "matrix.npz", matrix)
+    (out / f"{kind}.json").write_text(json.dumps({"keys": keys, "names": names}, ensure_ascii=False), encoding="utf-8")
+    label = "artistes" if kind == ARTISTS else "titres"
     print(
-        f"Matrice : {matrix.shape[0]:,} utilisateurs × {matrix.shape[1]:,} artistes, "
+        f"Matrice : {matrix.shape[0]:,} utilisateurs × {matrix.shape[1]:,} {label}, "
         f"{matrix.nnz:,} couples ({len(parts)} dumps)"
     )

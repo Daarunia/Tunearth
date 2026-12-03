@@ -13,6 +13,17 @@ def _fake_fetch(url: str) -> dict:
         return {
             "data": [{"id": 7, "name": "Ride", "link": "https://deezer/7", "picture_medium": "p.jpg", "nb_fan": 42}]
         }
+    if "deezer.com/search/track" in url:
+        return {
+            "data": [
+                {"title": "Inconnu", "artist": {"name": "Ryde"}},
+                {"id": 70, "title": "Vapour Trail", "artist": {"name": "Ride"}, "album": {"title": "Nowhere"}},
+                {"title": "Vapour trail", "artist": {"name": "RIDE"}},  # autre édition : doublon
+                {"title": "Sans artiste"},
+            ]
+        }
+    if "deezer.com/track/70" in url:
+        return {"id": 70, "preview": "https://track-preview.mp3"}
     if "deezer.com/artist/7/top" in url:
         return {"data": [{"title": "Vapour Trail", "preview": "https://preview.mp3", "link": "https://deezer/t"}]}
     if "musicbrainz.org" in url:
@@ -22,9 +33,10 @@ def _fake_fetch(url: str) -> dict:
 
 
 @pytest.fixture
-def client(library, tmp_path):
+def client(library, track_library, tmp_path):
     info = ArtistInfo(tmp_path / "cache", fetch=_fake_fetch)
-    return TestClient(create_app(tmp_path, library=library, info=info, dist=None))
+    app = create_app(tmp_path, library=library, info=info, dist=None, track_library=track_library)
+    return TestClient(app)
 
 
 def test_recommend(client):
@@ -37,6 +49,14 @@ def test_recommend(client):
     assert "Slowdive" not in names and "Ride" not in names
     assert body["profile"] == 1
     assert body["results"][0]["because"] == ["Slowdive"]
+
+
+def test_recommend_never_suggests_your_artists_beyond_the_profile(client):
+    # Avec top=1, seul Slowdive forme le profil ; Ride, aimé aussi, ne doit pas revenir en recommandation.
+    tastes = [{"name": "Slowdive", "weight": 5}, {"name": "Ride", "weight": 1}]
+    body = client.post("/api/recommend", json={"tastes": tastes, "top": 1, "n": 10}).json()
+    assert body["profile"] == 1
+    assert "Ride" not in [r["name"] for r in body["results"]]
 
 
 def test_recommend_rejects_unknown_tastes(client):
@@ -70,3 +90,72 @@ def test_artist_info_is_cached(client, tmp_path):
 def test_status_without_matrix(tmp_path):
     client = TestClient(create_app(tmp_path, dist=None))
     assert client.get("/api/status").json()["ready"] is False
+
+
+def test_recommend_with_dislikes(client):
+    response = client.post(
+        "/api/recommend",
+        json={
+            "tastes": [{"name": "Slowdive", "weight": 1}, {"name": "Ride", "weight": 1}],
+            "dislikes": {"artists": ["Rapper X"], "tracks": [{"artist": "Rapper Y", "title": "Un titre"}]},
+            "avoid": 1.0,
+            "n": 4,
+        },
+    )
+    assert response.status_code == 200
+    names = [r["name"] for r in response.json()["results"]]
+    assert names[0] == "Chapterhouse"
+    assert "Rapper X" not in names
+
+
+def test_recommend_refuses_when_everything_is_disliked(client):
+    response = client.post("/api/recommend", json={"tastes": [{"name": "Ride"}], "dislikes": {"artists": ["ride"]}})
+    assert response.status_code == 400
+
+
+def test_search_tracks(client):
+    # Les titres d'artistes absents de la matrice sont signalés, et rangés après les autres.
+    assert client.get("/api/tracks", params={"q": "vapour"}).json() == [
+        {"artist": "Ride", "title": "Vapour Trail", "known": True},
+        {"artist": "Ryde", "title": "Inconnu", "known": False},
+    ]
+
+
+def test_recommend_tracks_from_liked_tracks(client):
+    payload = {"mode": "tracks", "tracks": [{"artist": "Slowdive", "title": "Alison - 2005 Remaster"}], "n": 3}
+    body = client.post("/api/recommend", json=payload).json()
+    # Le remaster retombe sur le titre de la matrice : il est reconnu, et jamais reproposé.
+    assert body["profile"] == 1 and body["missing"] == []
+    first = body["results"][0]
+    assert (first["name"], first["title"]) == ("Ride", "Vapour Trail")
+    assert first["because"] == [{"artist": "Slowdive", "title": "Alison"}]
+    assert "Slowdive" not in [r["name"] for r in body["results"]]
+
+
+def test_recommend_tracks_skips_known_and_disliked_artists(client):
+    payload = {
+        "mode": "tracks",
+        "tracks": [{"artist": "Slowdive", "title": "Alison"}],
+        "tastes": [{"name": "Ride"}],
+        "dislikes": {"artists": ["Chapterhouse"], "tracks": []},
+    }
+    names = [r["name"] for r in client.post("/api/recommend", json=payload).json()["results"]]
+    assert names and not {"Ride", "Chapterhouse", "Slowdive"} & set(names)
+    # Sans « fresh », les artistes que tu connais reviennent ; ceux que tu rejettes, jamais.
+    names = [r["name"] for r in client.post("/api/recommend", json={**payload, "fresh": False}).json()["results"]]
+    assert "Ride" in names and "Chapterhouse" not in names
+
+
+def test_recommend_tracks_needs_liked_tracks(client):
+    response = client.post("/api/recommend", json={"mode": "tracks", "tracks": []})
+    assert response.status_code == 400
+
+
+def test_track_info(client):
+    info = client.get("/api/track-info", params={"artist": "Ride", "title": "Vapour Trail"}).json()
+    assert info == {
+        "cover": None,
+        "album": "Nowhere",
+        "deezer": None,
+        "preview": "https://track-preview.mp3",
+    }
