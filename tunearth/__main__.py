@@ -119,7 +119,7 @@ def _cmd_serve(args) -> None:
 
     from .web import create_app
 
-    app = create_app(args.data, args.min_listeners, args.min_user_artists)
+    app = create_app(args.data, args.min_listeners, args.min_user_artists, port=args.port)
     url = f"http://127.0.0.1:{args.port}"
     print(f"Tunearth : {url}  (Ctrl+C pour arrêter)")
     if not args.no_browser:

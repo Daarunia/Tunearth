@@ -153,6 +153,42 @@ export const trackInfo = (track: Track) =>
     `/api/track-info?artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}`,
   )
 
+// --- Spotify : connexion à ton compte pour y créer des playlists ---
+export interface SpotifyStatus {
+  configured: boolean
+  connected: boolean
+  /** Connexion avec la permission de liker (une connexion plus ancienne doit être refaite). */
+  can_like: boolean
+}
+
+/** Résultat d'un like envoyé à Spotify. */
+export type SpotifyLike = 'pending' | 'liked' | 'not_found' | 'not_allowed' | 'error'
+
+export const likeOnSpotify = (track: Track) =>
+  request<{ liked: boolean; reason: 'not_allowed' | 'not_found' | null }>('/api/spotify/like', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artist: track.artist, title: track.title }),
+  })
+
+export const spotifyStatus = () => request<SpotifyStatus>('/api/spotify')
+
+export const setSpotifyClientId = (clientId: string) =>
+  request<SpotifyStatus>('/api/spotify', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: clientId }),
+  })
+
+export const disconnectSpotify = () => request<SpotifyStatus>('/api/spotify', { method: 'DELETE' })
+
+export const createSpotifyPlaylist = (name: string, tracks: Track[]) =>
+  request<{ url: string | null; added: number; missing: Track[] }>('/api/spotify/playlist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, tracks: tracks.map(({ artist, title }) => ({ artist, title })) }),
+  })
+
 /** Même artiste, même titre, à la casse près. */
 export const sameTrack = (a: Track, b: Track) =>
   a.artist.toLowerCase() === b.artist.toLowerCase() && a.title.toLowerCase() === b.title.toLowerCase()

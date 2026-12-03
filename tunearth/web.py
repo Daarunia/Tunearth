@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -33,6 +33,7 @@ from .recommend import (
     recommend_cosine,
 )
 from .spotify import SpotifyExportError, load_spotify
+from .spotify_api import SpotifyAccount, SpotifyError
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "web" / "dist"
@@ -50,6 +51,7 @@ MAX_PROFILE = 5 * 1024 * 1024
 # Une page web ouverte ailleurs ne doit pas pouvoir lire ton profil en se faisant passer pour 127.0.0.1
 # (« DNS rebinding ») : seules ces adresses sont acceptées. « testserver » est celle des tests.
 ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
+MAX_PLAYLIST = 100
 
 
 def _error(message: str, status: int = 400) -> JSONResponse:
@@ -74,11 +76,15 @@ def create_app(
     info: ArtistInfo | None = None,
     dist: Path | None = DIST,
     track_library: Library | None = None,
+    port: int = 8765,
+    spotify: SpotifyAccount | None = None,
 ) -> Starlette:
     """Application web. Les matrices et `info` peuvent être fournis (tests) ; sinon chargés à la demande."""
     state = {"artists": library, "tracks": track_library}
     lock = threading.Lock()
     info = info or ArtistInfo(data_dir / "cache")
+    # Spotify n'accepte en http que l'adresse 127.0.0.1 (pas « localhost ») comme retour de connexion.
+    spotify = spotify or SpotifyAccount(data_dir / "spotify.json", f"http://127.0.0.1:{port}/callback")
 
     def get_library(kind: str = "artists") -> Library:
         with lock:
@@ -291,6 +297,81 @@ def create_app(
         await run_in_threadpool(write)
         return JSONResponse({"saved": True})
 
+    def _json_only(request: Request) -> JSONResponse | None:
+        """Exiger du JSON : un autre site ne peut alors rien envoyer sans une permission (CORS) jamais donnée."""
+        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            return _error("Requête attendue en JSON.", 415)
+        return None
+
+    async def spotify_account(request: Request):
+        """État de la connexion Spotify ; PUT enregistre le Client ID, DELETE déconnecte."""
+        if request.method == "GET":
+            return JSONResponse(spotify.status())
+        if request.method == "DELETE":
+            spotify.disconnect()
+            return JSONResponse(spotify.status())
+        if refused := _json_only(request):
+            return refused
+        try:
+            payload = await request.json()
+            spotify.set_client_id(str(payload["client_id"]))
+        except ValueError, TypeError, KeyError:
+            return _error("Client ID manquant.")
+        except SpotifyError as error:
+            return _error(str(error))
+        return JSONResponse(spotify.status())
+
+    def spotify_login(request: Request):
+        try:
+            return RedirectResponse(spotify.login_url())
+        except SpotifyError as error:
+            return _error(str(error))
+
+    async def spotify_callback(request: Request):
+        """Retour de Spotify après « Accepter » : on échange le code contre des jetons, puis retour à la page."""
+        params = request.query_params
+        if params.get("error"):
+            return RedirectResponse("/?spotify=refused")
+        try:
+            await run_in_threadpool(spotify.finish_login, params.get("code", ""), params.get("state", ""))
+        except SpotifyError:
+            return RedirectResponse("/?spotify=failed")
+        return RedirectResponse("/?spotify=connected")
+
+    async def spotify_playlist(request: Request):
+        if refused := _json_only(request):
+            return refused
+        try:
+            payload = await request.json()
+            name = str(payload.get("name") or "Tunearth").strip()[:100] or "Tunearth"
+            tracks = [(str(t["artist"]), str(t["title"])) for t in payload["tracks"]][:MAX_PLAYLIST]
+        except ValueError, TypeError, KeyError, AttributeError:
+            return _error("Requête invalide.")
+        if not tracks:
+            return _error("Aucun titre à mettre dans la playlist.")
+        description = "Recommandations Tunearth d'après mes titres likés."
+        try:
+            return JSONResponse(await run_in_threadpool(spotify.create_playlist, name, tracks, description))
+        except SpotifyError as error:
+            return _error(str(error), 502)
+
+    async def spotify_like(request: Request):
+        """Like Spotify d'un titre aimé dans Tunearth (si le compte est connecté avec cette permission)."""
+        if refused := _json_only(request):
+            return refused
+        try:
+            payload = await request.json()
+            artist, title = str(payload["artist"]), str(payload["title"])
+        except ValueError, TypeError, KeyError:
+            return _error("Requête invalide.")
+        if not spotify.status()["can_like"]:
+            return JSONResponse({"liked": False, "reason": "not_allowed"})
+        try:
+            found = await run_in_threadpool(spotify.like_track, artist, title)
+        except SpotifyError as error:
+            return _error(str(error), 502)
+        return JSONResponse({"liked": found, "reason": None if found else "not_found"})
+
     def artist_info(request: Request):
         name = request.query_params.get("name", "").strip()
         source = request.query_params.get("source")
@@ -328,6 +409,11 @@ def create_app(
         Route("/api/artist-info", artist_info),
         Route("/api/track-info", track_info),
         Route("/api/profile", profile, methods=["GET", "PUT"]),
+        Route("/api/spotify", spotify_account, methods=["GET", "PUT", "DELETE"]),
+        Route("/api/spotify/login", spotify_login),
+        Route("/api/spotify/playlist", spotify_playlist, methods=["POST"]),
+        Route("/api/spotify/like", spotify_like, methods=["POST"]),
+        Route("/callback", spotify_callback),
     ]
     if dist and (dist / "index.html").exists():
         routes.append(Mount("/", StaticFiles(directory=dist, html=True)))

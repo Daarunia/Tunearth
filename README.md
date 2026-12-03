@@ -71,6 +71,15 @@ Run `download` and `build` again later to add the newest days: dumps already pro
 
 On spotify.com, go to **Account → Privacy settings → Download your data** and request **Account data**. Spotify emails a link within a few days. Drop the `.zip` (or `YourLibrary.json` / `StreamingHistory*.json`) on the page. The *Extended streaming history* export works as well.
 
+### Creating Spotify playlists (optional)
+
+The *Songs* mode can turn its results into a private playlist on your Spotify account, and *Like* on a song also adds it to your Spotify Liked Songs. Spotify only allows this through an app of your own:
+
+1. On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), create an app (Spotify requires its owner to have **Premium**). Tick *Web API* and add the redirect URI `http://127.0.0.1:8765/callback`.
+2. Paste its **Client ID** in Tunearth (Songs mode, above the results), then click *Connect Spotify*.
+
+Tunearth uses the PKCE flow, so there is no client secret to keep; it only asks for the `playlist-modify-private` and `user-library-modify` permissions (create private playlists, save songs), never to read your library or history. The Client ID and your tokens are stored in `data/spotify.json`. Without an app, *Copy the list* gives an "Artist - Title" list that converters such as TuneMyMusic or Soundiiz can turn into a playlist.
+
 ## Command line
 
 ```bash

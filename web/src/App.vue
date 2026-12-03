@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   getProfile,
   getStatus,
+  likeOnSpotify,
   saveProfile,
   recommend,
   recommendTracks,
@@ -13,11 +14,13 @@ import {
   type Profile,
   type Recommendation,
   type Settings,
+  type SpotifyLike,
   type Status,
   type Taste,
   type Track,
   type TrackRecommendation,
 } from './api'
+import PlaylistExport from './components/PlaylistExport.vue'
 import ResultCard from './components/ResultCard.vue'
 import TastesPanel from './components/TastesPanel.vue'
 import TrackCard from './components/TrackCard.vue'
@@ -217,39 +220,30 @@ function dislikeTrack(rec: { name: string }, title: string) {
 // --- Mode Titres ---
 const trackId = (t: Track) => `${t.artist}\u241f${t.title}`
 
-function likeTrack(rec: TrackRecommendation) {
+/** Like Spotify de chaque titre aimé depuis une carte, par titre (« artiste␟titre »). */
+const spotifyLikes = ref<Record<string, SpotifyLike>>({})
+
+async function likeTrack(rec: TrackRecommendation) {
   const track = { artist: rec.name, title: rec.title }
   if (!likedTracks.value.some((t) => sameTrack(t, track))) {
     likedTracks.value = [...likedTracks.value, { ...track, weight: 3, known: true }]
   }
   dislikes.value = { ...dislikes.value, tracks: dislikes.value.tracks.filter((t) => !sameTrack(t, track)) }
+
+  // Le même titre liké aussi sur Spotify, si le compte est connecté avec cette permission.
+  const id = trackId(track)
+  if (spotifyLikes.value[id] === 'pending' || spotifyLikes.value[id] === 'liked') return
+  spotifyLikes.value[id] = 'pending'
+  try {
+    const { liked, reason } = await likeOnSpotify(track)
+    spotifyLikes.value[id] = liked ? 'liked' : (reason ?? 'error')
+  } catch {
+    spotifyLikes.value[id] = 'error'
+  }
 }
 
 function dislikeRecommendedTrack(rec: TrackRecommendation) {
   dislikeTrack(rec, rec.title)
-}
-
-/** Liste « Artiste - Titre », le format que lisent TuneMyMusic ou Soundiiz pour créer une playlist Spotify. */
-const playlistText = () => trackResults.value.map((r) => `${r.name} - ${r.title}`).join('\n')
-const copied = ref(false)
-
-async function copyPlaylist() {
-  try {
-    await navigator.clipboard.writeText(playlistText())
-    copied.value = true
-    setTimeout(() => (copied.value = false), 2000)
-  } catch {
-    error.value = 'Copie impossible : utilise plutôt « Télécharger ».'
-  }
-}
-
-function downloadPlaylist() {
-  const url = URL.createObjectURL(new Blob([playlistText() + '\n'], { type: 'text/plain;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'tunearth-playlist.txt'
-  link.click()
-  URL.revokeObjectURL(url)
 }
 
 // --- Un seul extrait à la fois ---
@@ -408,11 +402,7 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
         >
       </p>
 
-      <div v-if="tracksMode && trackResults.length" class="export small">
-        <span class="muted">Playlist Spotify : copie la liste, puis colle-la dans TuneMyMusic ou Soundiiz.</span>
-        <button class="ghost small" @click="copyPlaylist">{{ copied ? 'Copié ✓' : 'Copier la liste' }}</button>
-        <button class="ghost small" @click="downloadPlaylist">Télécharger (.txt)</button>
-      </div>
+      <PlaylistExport v-if="tracksMode && trackResults.length" :tracks="trackResults" />
 
       <div v-if="tracksMode && !likedTracks.length" class="empty">
         <h2>Le mode Titres part de tes titres likés</h2>
@@ -429,6 +419,7 @@ const hasDislikes = () => dislikes.value.artists.length + dislikes.value.tracks.
           :rec="rec"
           :rank="index + 1"
           :playing="playing === trackId({ artist: rec.name, title: rec.title })"
+          :spotify-like="spotifyLikes[trackId({ artist: rec.name, title: rec.title })]"
           @like="likeTrack(rec)"
           @dislike-track="dislikeRecommendedTrack(rec)"
           @dislike-artist="dismiss(rec)"
@@ -565,14 +556,6 @@ h1 {
 .segmented button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.export {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-bottom: 14px;
 }
 
 .grid {

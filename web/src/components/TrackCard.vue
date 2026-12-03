@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { trackInfo, type TrackInfo, type TrackRecommendation } from '../api'
+import { trackInfo, type SpotifyLike, type TrackInfo, type TrackRecommendation } from '../api'
 
-const props = defineProps<{ rec: TrackRecommendation; rank: number; playing: boolean }>()
+const props = defineProps<{ rec: TrackRecommendation; rank: number; playing: boolean; spotifyLike?: SpotifyLike }>()
+
+/** Ce que le like est devenu sur Spotify ; rien si le compte n'est pas connecté avec cette permission. */
+const SPOTIFY_LIKE_TEXT: Partial<Record<SpotifyLike, string>> = {
+  pending: 'Like sur Spotify…',
+  liked: '♥ Liké aussi sur Spotify',
+  not_found: 'Introuvable sur Spotify : liké dans Tunearth seulement',
+  error: 'Like Spotify impossible : réessaie plus tard',
+}
 const emit = defineEmits<{ like: []; dislikeTrack: []; dislikeArtist: []; play: [url: string | null] }>()
 
 const info = ref<TrackInfo | null>(null)
@@ -51,6 +59,13 @@ const because = computed(() => props.rec.because.map((t) => `${t.title} (${t.art
       </p>
       <p v-if="because" class="because muted">
         parce que tu aimes <strong>{{ because }}</strong>
+      </p>
+      <p
+        v-if="spotifyLike && SPOTIFY_LIKE_TEXT[spotifyLike]"
+        class="spotify-like small"
+        :class="{ ok: spotifyLike === 'liked', faint: spotifyLike !== 'liked' }"
+      >
+        {{ SPOTIFY_LIKE_TEXT[spotifyLike] }}
       </p>
       <div class="links small">
         <a v-if="info?.deezer" :href="info.deezer" target="_blank" rel="noopener">Deezer</a>
@@ -169,6 +184,14 @@ h3 {
 .because strong {
   color: var(--text);
   font-weight: 500;
+}
+
+.spotify-like {
+  margin: 2px 0 0;
+}
+
+.spotify-like.ok {
+  color: #1db954;
 }
 
 .links {
