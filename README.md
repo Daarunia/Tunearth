@@ -100,7 +100,7 @@ tunearth recommend --spotify my_spotify_data.zip --dislike Nickelback --avoid 1
 
 ## Privacy
 
-Recommendations are computed entirely on your machine, and the server only listens on `127.0.0.1`. To display the recommended artists, the interface sends **their names** (never your profile) to the public Deezer and MusicBrainz APIs; answers are cached in `data/cache/`. Searching for a song to dislike sends what you type to Deezer's search, and the *Songs* mode looks up each recommended song (artist and title) on Deezer for its cover and preview. Your artists, dislikes and settings stay in your browser's local storage.
+Recommendations are computed entirely on your machine, and the server only listens on `127.0.0.1`. To display the recommended artists, the interface sends **their names** (never your profile) to the public Deezer and MusicBrainz APIs; answers are cached in `data/cache/`. Searching for a song to dislike sends what you type to Deezer's search, and the *Songs* mode looks up each recommended song (artist and title) on Deezer for its cover and preview. Your artists, songs, dislikes and settings are saved in `data/profile.json` on your machine, so every browser you open the page in finds them; the server only answers requests addressed to `127.0.0.1` or `localhost`.
 
 ## Development
 

@@ -1,5 +1,7 @@
 """Interface web locale : API JSON pour la page Vue (dossier web/), servie sur 127.0.0.1."""
 
+import json
+import os
 import tempfile
 import threading
 from collections import Counter
@@ -7,6 +9,8 @@ from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
@@ -40,6 +44,12 @@ ALS = {"factors": 64, "iterations": 15, "alpha": 20.0}
 TRACK_MIN_LISTENERS = 3
 TRACK_TOP = 500  # titres de ton profil pris en compte
 TRACKS_PER_ARTIST = 2  # pour une liste variée
+# Profil enregistré par l'interface (goûts, titres aimés, refus, réglages) : rien d'autre n'est gardé.
+PROFILE_KEYS = ("tastes", "tracks", "dislikes", "settings")
+MAX_PROFILE = 5 * 1024 * 1024
+# Une page web ouverte ailleurs ne doit pas pouvoir lire ton profil en se faisant passer pour 127.0.0.1
+# (« DNS rebinding ») : seules ces adresses sont acceptées. « testserver » est celle des tests.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 
 
 def _error(message: str, status: int = 400) -> JSONResponse:
@@ -246,6 +256,41 @@ def create_app(
         cols, results, missing = await run_in_threadpool(compute)
         return JSONResponse({"results": [_track_result(r) for r in results], "profile": len(cols), "missing": missing})
 
+    profile_path = data_dir / "profile.json"
+    profile_lock = threading.Lock()
+
+    async def profile(request: Request):
+        """Ton profil, gardé dans data/profile.json : le même quel que soit le navigateur."""
+        if request.method == "GET":
+            try:
+                return JSONResponse(json.loads(profile_path.read_text(encoding="utf-8")))
+            except OSError, ValueError:
+                return JSONResponse({})
+        # Exiger du JSON force le navigateur à demander la permission (CORS) avant tout envoi depuis un autre
+        # site : permission que le serveur ne donne jamais.
+        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            return _error("Profil attendu en JSON.", 415)
+        body = await request.body()
+        if len(body) > MAX_PROFILE:
+            return _error("Profil trop lourd.", 413)
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return _error("Profil illisible.")
+        if not isinstance(payload, dict):
+            return _error("Profil illisible.")
+        kept = {key: payload[key] for key in PROFILE_KEYS if key in payload}
+
+        def write():
+            with profile_lock:
+                profile_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = profile_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, profile_path)
+
+        await run_in_threadpool(write)
+        return JSONResponse({"saved": True})
+
     def artist_info(request: Request):
         name = request.query_params.get("name", "").strip()
         source = request.query_params.get("source")
@@ -282,6 +327,7 @@ def create_app(
         Route("/api/recommend", recommend, methods=["POST"]),
         Route("/api/artist-info", artist_info),
         Route("/api/track-info", track_info),
+        Route("/api/profile", profile, methods=["GET", "PUT"]),
     ]
     if dist and (dist / "index.html").exists():
         routes.append(Mount("/", StaticFiles(directory=dist, html=True)))
@@ -293,4 +339,8 @@ def create_app(
     async def library_error(request: Request, error: LibraryError):
         return _error(str(error), 503 if isinstance(error, MissingMatrixError) else 400)
 
-    return Starlette(routes=routes, exception_handlers={LibraryError: library_error})
+    return Starlette(
+        routes=routes,
+        exception_handlers={LibraryError: library_error},
+        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)],
+    )

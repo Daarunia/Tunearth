@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  getProfile,
   getStatus,
+  saveProfile,
   recommend,
   recommendTracks,
   resetGenreQueue,
   sameTrack,
   type Dislikes,
   type LikedTrack,
+  type Profile,
   type Recommendation,
   type Settings,
   type Status,
@@ -56,7 +59,8 @@ function tastesFromUrl(): Taste[] | null {
 }
 
 const status = ref<Status | null>(null)
-const tastes = ref<Taste[]>(tastesFromUrl() ?? load('tastes', []))
+const fromUrl = tastesFromUrl()
+const tastes = ref<Taste[]>(fromUrl ?? load('tastes', []))
 const dislikes = ref<Dislikes>(loadDislikes())
 const likedTracks = ref<LikedTrack[]>(load('tracks', []))
 const settings = ref<Settings>({
@@ -103,6 +107,49 @@ watch(settings, (v) => save('settings', v), { deep: true })
 
 let timer: ReturnType<typeof setTimeout> | undefined
 watch([tastes, dislikes, likedTracks, settings], () => schedule(), { deep: true })
+
+// --- Profil gardé par le serveur ---
+// Le stockage du navigateur ne suit pas d'un navigateur à l'autre (ni de 127.0.0.1 à localhost) : le serveur
+// garde la référence dans data/profile.json, le navigateur n'en est qu'une copie.
+/** Profil du serveur lu : avant, un enregistrement écraserait ce qu'il contient. */
+let profileLoaded = false
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+const snapshot = (): Profile => ({
+  tastes: tastes.value,
+  tracks: likedTracks.value,
+  dislikes: dislikes.value,
+  settings: settings.value,
+})
+
+watch(
+  [tastes, dislikes, likedTracks, settings],
+  () => {
+    if (!profileLoaded) return
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => saveProfile(snapshot()).catch(() => {}), 600)
+  },
+  { deep: true },
+)
+
+/** Reprend le profil du serveur ; s'il est vide, y envoie celui de ce navigateur (première fois). */
+async function loadProfile() {
+  try {
+    const remote = await getProfile()
+    const empty = !remote.tastes?.length && !remote.tracks?.length
+    if (empty) {
+      await saveProfile(snapshot())
+    } else {
+      if (!fromUrl) tastes.value = remote.tastes ?? []
+      likedTracks.value = remote.tracks ?? []
+      dislikes.value = { artists: [], tracks: [], ...remote.dislikes }
+      settings.value = { ...settings.value, ...remote.settings }
+    }
+  } catch {
+    /* serveur ancien ou injoignable : on garde la copie du navigateur */
+  }
+  profileLoaded = true
+}
 
 function schedule() {
   clearTimeout(timer)
@@ -226,6 +273,7 @@ onMounted(async () => {
   } catch {
     status.value = { ready: false, message: 'Serveur injoignable : lance « tunearth serve ».' }
   }
+  await loadProfile()
   void refresh()
 })
 

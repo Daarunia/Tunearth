@@ -105,6 +105,23 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const getStatus = () => request<Status>('/api/status')
 
+/** Profil gardé par le serveur (data/profile.json) : le même dans tous les navigateurs. */
+export interface Profile {
+  tastes?: Taste[]
+  tracks?: LikedTrack[]
+  dislikes?: Dislikes
+  settings?: Partial<Settings>
+}
+
+export const getProfile = () => request<Profile>('/api/profile')
+
+export const saveProfile = (profile: Profile) =>
+  request<{ saved: boolean }>('/api/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+  })
+
 export const searchArtists = (q: string) =>
   request<{ name: string; listeners: number }[]>(`/api/artists?q=${encodeURIComponent(q)}`)
 

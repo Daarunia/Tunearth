@@ -159,3 +159,25 @@ def test_track_info(client):
         "deezer": None,
         "preview": "https://track-preview.mp3",
     }
+
+
+def test_profile_is_saved_on_the_server(client, tmp_path):
+    assert client.get("/api/profile").json() == {}
+    profile = {"tastes": [{"name": "Ride", "weight": 3}], "settings": {"mode": "tracks"}, "secret": "ignoré"}
+    assert client.put("/api/profile", json=profile).status_code == 200
+    assert client.get("/api/profile").json() == {
+        "tastes": [{"name": "Ride", "weight": 3}],
+        "settings": {"mode": "tracks"},
+    }
+    assert (tmp_path / "profile.json").exists()
+
+
+def test_profile_must_be_json(client):
+    # Un formulaire d'un autre site n'a pas besoin de permission CORS : il est refusé.
+    response = client.put("/api/profile", content=b"tastes=x", headers={"content-type": "text/plain"})
+    assert response.status_code == 415
+    assert client.put("/api/profile", json=["pas un objet"]).status_code == 400
+
+
+def test_unknown_host_is_refused(client):
+    assert client.get("/api/profile", headers={"host": "evil.example"}).status_code == 400
