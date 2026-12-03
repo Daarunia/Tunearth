@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Données locales : dumps, matrice, cache des API
+data/
+
+# Interface web
+node_modules/
+web/dist/
+
+# Exports et résultats personnels
+my_spotify_data*
+*.csv
+
+# Outils locaux
+.claude/

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tunearth"
+version = "0.1.0"
+description = "Unearth the music the algorithms bury: artist recommendations computed locally from ListenBrainz open data."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = [
+  "numpy>=2.0",
+  "scipy>=1.13",
+  "implicit>=0.7",
+  "threadpoolctl>=3.0",
+  "starlette>=1.10",
+  "uvicorn>=0.55",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.0", "httpx2>=2.17", "ruff>=0.14"]
+
+[project.scripts]
+tunearth = "tunearth.__main__:main"
+
+[tool.setuptools]
+packages = ["tunearth"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Textes et commentaires en français : guillemets « » et espaces insécables sont voulus.
+ignore = ["RUF001", "RUF002", "RUF003"]
